@@ -1,0 +1,4 @@
+CE_001_CANDIDATE
+Candidate date: 2026-12-27
+Primary line: ABYSS-derived D3D11 profile with ICE 1 local ABI
+Pinned upstream: 59217c675c8528a8ebcd5c2c71b4d9f5f5cad00d
