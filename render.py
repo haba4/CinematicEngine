@@ -1,4 +1,4 @@
-"""CE_001 | Windows x64 | native Direct3D 11 + FFmpeg"""
+"""CE_002 candidate | Windows x64 | native Direct3D 11 + FFmpeg"""
 import argparse
 import hashlib
 import json
@@ -17,11 +17,15 @@ PROFILES = {
     'abyss': ('south.cpp', 'abyss.hlsl', 'abyss.hlsl', 'ABYSS', 256),
     'abyss_baseline': ('south.cpp', 'abyss.hlsl', 'abyss.hlsl', 'ABYSS', 256),
     'ice': ('south.cpp', 'ice.hlsl', 'ice.hlsl', 'ABYSS', 256),
+    'coast': ('south.cpp', 'coast.hlsl', 'ice.hlsl', 'ABYSS', 256),
+    'control': ('south.cpp', 'ice.hlsl', 'ice.hlsl', 'ABYSS', 256),
 }
 PASSES = {'guide': 0, 'clean': 0, 'wire': 1, 'depth': 2, 'ids': 3}
 
 
 def sources(profile):
+    if profile in ('coast', 'control'):
+        return ROOT / 'profiles/ice/engine', ROOT / 'profiles/coast/film', ROOT / 'common'
     base = ROOT / 'profiles' / ('abyss' if profile == 'abyss_baseline' else profile)
     scene = ROOT / 'example' if profile in ('ice', 'abyss_baseline') else base / 'film'
     return base / 'engine', scene, ROOT / 'common'
@@ -30,11 +34,15 @@ def sources(profile):
 def build(profile, engine, scene, common):
     unit, shader, runtime, _, _ = PROFILES[profile]
     flags = ['clang++', '-std=c++17', '-O3', '-mssse3', '-static']
+    if profile == 'coast':
+        flags.append('-DCE_COAST')
     digest = hashlib.sha256(sp.check_output(['clang++', '--version']))
     digest.update(Path(__file__).read_bytes())
+    shader_dir = ROOT / 'profiles/coast/engine' if profile == 'coast' else engine
+    digest.update((shader_dir / shader).read_bytes())
     for folder in (engine, scene, common):
         for path in sorted(folder.iterdir()):
-            if path.suffix in ('.cpp', '.hpp', '.hlsl'):
+            if path.suffix in ('.cpp', '.hpp'):
                 digest.update(path.name.encode())
                 digest.update(path.read_bytes())
     cache = ROOT / '.build' / profile / digest.hexdigest()[:16]
@@ -45,7 +53,7 @@ def build(profile, engine, scene, common):
                 '-ld3d11', '-ldxgi', '-ld3dcompiler'], check=True, cwd=cache)
         sp.run([*flags, '-I', engine, '-I', common, scene / 'film.cpp', '-o', exe, 'Guide.lib'],
                check=True, cwd=cache)
-    shutil.copyfile(engine / shader, cache / runtime)
+    shutil.copyfile(shader_dir / shader, cache / runtime)
     return exe
 
 

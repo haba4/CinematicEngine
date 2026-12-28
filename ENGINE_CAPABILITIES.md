@@ -1,53 +1,67 @@
-# CE_001 capability catalog
+# CE_002 · что можно использовать
 
-Statuses are evidence based: **PROVEN** was rendered in a donor or candidate profile, **EXPERIMENTAL** was rendered in CE_001 but remains local to the ICE 1 example, and **NOT IMPLEMENTED** is intentionally absent.
+Статус **проверено** здесь означает аппаратную пробу на одной конфигурации Windows, не сертификацию всех видеокарт. **Приближение** означает исполняемый художественный метод, не физическую симуляцию. CE_002 остаётся кандидатом.
 
-## Callable surface
+## Старт новой сцены
 
-| Capability | Status | File and entry point | How to use |
-|---|---|---|---|
-| Scene primitives in metres | PROVEN | `common/scene.hpp`, `Scene::box`, `tube`, `ball`, `beam`, `tri`, `quad` | Set `scene.group`, build geometry in Y-up world units, then call a profile launcher. |
-| Independent camera aim and lens | PROVEN | `common/scene.hpp`, `Scene::camera`; film callbacks | `scene.camera(camera, target, lensMm, rollRadians)`; camera and target are separate values. |
-| Shot timing and easing | PROVEN | each `film/film.cpp`, `Beat` in `film.hpp` | Add a `Shot` to `Film`; use `beat.seconds`, `beat.u`, `smooth` or a local Hermite curve in `stage`. |
-| Mechanical construction | PROVEN | `profiles/abyss/film/vehicle.hpp`, `profiles/polar/film/cabin.hpp`, `profiles/polar/film/drive.hpp` | Reuse `plate`, `wire`, `rim`, `vehicle`, `tractor`, `gear` inside a film-specific `buildSet` or `stage`. |
-| ABYSS water and particles | PROVEN | `profiles/abyss/engine/abyss.hlsl`, `south.cpp` | Use the `abyss` profile; `ABYSS_SAMPLES=24` is set by the launcher. |
-| Snow terrain and tracks | PROVEN | `profiles/polar/film/drive.hpp`, `cabin.hpp`, `south.hlsl` | Use the `polar` profile and keep the polar `api.hpp`, shader and native renderer together. |
-| HDR accumulation and tone curve | PROVEN | `profiles/abyss/engine/south.cpp`, `abyss.hlsl` | `--samples 24`; shader entry points `Expose` and `Grade` receive the accumulated source. |
-| Bevelled mechanical geometry | EXPERIMENTAL | `example/hardware.hpp`, `collar`, `turnPart`, `panel` | Add rings and lips to a `Frame`; the example uses the same model for both A/B renders. |
-| Packed smooth corner normals | EXPERIMENTAL | `profiles/ice/engine/normals.hpp`, `packMesh`; `ice.hlsl` `NORMAL` input | Use only the `ice` profile. `packMesh` smooths vehicle group 1 by welded position and normal angle. |
-| Compact material response | EXPERIMENTAL | `ice.hlsl`, `Finish`, `material`, `direct` | Material kind is derived from the high byte of `Face::col`: paint, metal, rubber, glass, emission and ice are handled in the local shader. |
-| Glass thickness and Fresnel cue | EXPERIMENTAL | `ice.hlsl`, `Surface` kind 3 | Model a closed rim and pane; the shader adds Fresnel, rough reflection, ring detail and edge tint. |
-| Layered ice and cracks | EXPERIMENTAL | `ice.hlsl`, `iceField` kind 6; `example/channel.hpp` | Use group/color kind 6 for ice surfaces and keep a foreground/mid/background scale in the scene. |
-| Filtered spotlight volume | EXPERIMENTAL | `ice.hlsl`, `spot`, `Water` | Keep a real `lamp` and `aim` in `lighting`; the `Water` pass integrates 24 steps between the lamp and visible depth. |
-| Depth-aware particles | PROVEN | `abyss.hlsl` `Dust` or `ice.hlsl` `Dust` | Emit deterministic `Drift` instances; `Dust` compares particle depth with the source depth. |
-| GPU timing | EXPERIMENTAL | `profiles/ice/engine/south.cpp`, `FrameTimer` | ICE prints GPU frame interval after the render; it is diagnostic and not a scheduling API. |
+`python render.py coast` компилирует ровно один файл сцены `profiles/coast/film/film.cpp` с заголовками `common/` и `profiles/ice/engine/`. В рабочей копии его можно заменить таким примером целиком:
 
-## ABI boundaries
+```cpp
+#include "coast.hpp"
+#include "geology.hpp"
+#include "drive.hpp"
+using namespace coast;
 
-The upstream and polar profiles use `Triangle` 44 bytes and `Constants` 128 bytes. ABYSS uses `Triangle` 44 bytes and `Constants` 304 bytes. ICE 1 uses `Triangle` 56 bytes with three packed corner normal fields and the ABYSS 304 byte constants. Keep each profile's `api.hpp`, `film.hpp`, native renderer and HLSL together. Do not copy a shader or constant buffer between `polar` and `abyss`.
+void buildSet(Scene& scene){
+    mass(scene,{{-1,0,-2}}, {1.6,1.2,1.4},blueIce,42);
+    scene.group=1;
+    block(scene,{{0,.17,-.4}},2,.58,.8,.12,enamel);
+}
+void stage(Scene& scene,Beat& beat){
+    scene.group=1;
+    rotor(scene,{{0,.86,0}},.42,beat.seconds*3,nickel);
+    scene.camera({2,1.4,4},{0,.57,0},42);
+}
+void lighting(Constants& params,const Beat& beat){
+    Environment env;
+    env.wake=.6;
+    setup(params,{{beat.seconds-.5,0,0}},env);
+}
+const Film film{24,{{"Pass",24,stage}}};
+```
 
-## Directing examples
+Метры, Y вверх, углы в радианах. `Frame{origin,basis}` переводит локальную точку в родительскую, `frame.at(offset,rotation)` задаёт дочернюю систему. `buildSet` исполняется один раз, `stage` и `lighting` на каждом сэмпле; используйте `Beat.seconds` для непрерывного движения, `time` и `u` для локального времени и доли плана. Не храните изменяемое состояние между вызовами: работают несколько потоков. `scene.group=0` хранит мировые координаты, `1` задаёт единственную подвижную систему `model` и доступна также в статическом буфере. Повороты отдельных деталей задаются при их построении, не через скелет. Локальная фактура привязана к группе, не к отдельной вращающейся детали.
 
-### Detail to object to scale
+## Геометрия и механика · проверено
 
-Use a 50–85 mm `scene.camera` in shot 0, build a `panel` or `viewport` in front of the vehicle, then use a 24–35 mm camera in a later `Shot` with a real position change. The example's 61 mm close detail and 33 mm reveal are in `example/film.cpp`.
+Заголовки используют пространство `coast`, а `Scene`, `V`, `Frame`, `C`, `rx/ry/rz` и базовые `box`, `beam`, `tri`, `quad`, `camera` остаются в `common/scene.hpp`.
 
-### Reveal through foreground
+| Файл | Прямой вызов | Контракт |
+|---|---|---|
+| `common/geology.hpp` | `mass(scene,frame,{2,1,1},basalt,17,48,12,.1)` | Положительные полуразмеры, цвет, seed, стороны, ярусы, сдвиг. `strata`, `relief`, `patch` формируют шесть граней. `blueIce`, `oldIce`, `firn`, `thinIce`, `basalt`, `stone`, `shale`, `slate`. |
+| `profiles/ice/engine/normals.hpp` | `packMesh` вызывается автоматически | Сварка по позиции с шагом 10 мкм, цвету и группе. Сумма с весом угла, пороги dot: лёд .58, камень .735, группа 1 .724. Для старого `ice` остаётся .68 только в группе 1. |
+| `common/parts.hpp` | `casting(scene,frame,{{0,0},{1,0},{.5,.6}},.1,.01,enamel)` | Строго выпуклый контур XY без повторения первой вершины, глубина по +Z, малая фаска. Не триангулятор произвольных контуров. |
+| `common/parts.hpp` | `block(scene,frame,1,.6,.2,.05,enamel)`; `channel(scene,frame,O,X,.1,.04,iron)` | Ширина, высота, глубина, срез угла; либо два конца, ширина, толщина. `channel` строит планку, не расчётный швеллер. |
+| `common/parts.hpp` | `turnPart(scene,frame,iron,{{0,.1},{.3,.08}})`; `collar(scene,frame,.2,.1,.08,.01,nickel)` | Профиль вращения вдоль Z, пары глубина/радиус; кольцо с фаской. `panel`, `bolt`, `studs` для панелей и крепежа. |
+| `common/parts.hpp` | `latch(scene,frame)`; `exchanger(scene,frame,.6,.4,10)`; `linkFlange(scene,frame,.08)` | Защёлка, решётка и фланец. Положительные размеры; для решётки используйте стороны от .12 м. |
+| `common/drive.hpp` | `rotor(scene,frame,.4,angle,nickel,7)`; `winch(scene,frame,.35,1,angle,enamel,16)` | Ось +Z. Радиус и число лопастей; радиус барабана, ширина, угол, краска, число витков. Вращение задаёт автор. |
+| `common/drive.hpp` | `cable(scene,frame,[](double phase){return X*phase-Y*sin(pi*phase)*.1;},.02,80)` | Регулярная кривая на [0,1], радиус и число сегментов. Витое сечение с метками по длине. Без расчёта усилий, провеса или контактов. |
 
-Place `keel` or another occluder between `camera` and `target` in `channel.hpp`, move the camera sideways or upward in `stage`, and check the selected PNGs through the reveal. Keep the reveal object in a separate group if you need a diagnostic pass.
+## Среда и материалы · проверенные приближения
 
-### Tracking with lead
+`common/coast.hpp`: `setup(params,model,env)` заполняет существующие поля `Constants`. Настройка не требует новых буферов. Пример: `Environment env; env.seaLevel=2; env.center={4,2,0}; env.sun={.4,.8,.1}; env.lamp={1,1,0}; env.direction=X; env.power=.8;`.
 
-Keep `track(time)` and the camera path separate. Follow with `track(time-.34).o` while aiming at the current hull. The example uses that lag for the second shot.
+Все функции HLSL далее находятся в `profiles/coast/engine/coast.hlsl`. Проходы выполняет `profiles/ice/engine/south.cpp` с флагом `CE_COAST`, выставленным в `render.py` только у `coast`.
 
-### Material macro
+- `surfaceHeight`, `windWave`, `breaker`, `intersection`, `seaNormal`, `capillary`, `foamAt`. Высота относительно `seaLevel`, `waves` от 0 до 1. Одна зона следа за `model` вдоль −X: `halfLength >= halfWidth > 0`, `wake` от 0 до 1, задаётся автором, не вычисляется из скорости. Для плоской поверхности отключить и волны, и след. Мелкая рябь добавляется только в нормаль. Пена контакта оценивается по экранной глубине.
+- `openSea`, `ceilingSea`, `seaReflection`: две стороны воды, окно преломления, отражение максимум в 15 пробах видимого буфера с подстановкой окружения. Вне экрана деталей нет. Режим определяется высотой камеры относительно среднего уровня. Снимайте отдельные планы с запасом по высоте (>0.6 м), не непрерывный проезд через гребень. Нет CFD или трассировки лучей.
+- `RoofCast`, `roofSpace`, `skylight`: карта солнца 2048², пять сравнений с поворотом по сэмплу. Куб `center`, полурасмер `shadowRadius`, направление к солнцу `sun` с положительным Y, `shadowStrength` от 0 до 1. За пределами куба тень плавно отключается. Она влияет на поверхности, воду и лучи; не заменяет `Cast`/`shadow` для прожектора. `lamp`, `direction`, `power`, `separation` задают центр, ось, мощность и половину расстояния между двумя головками. Карта прожектора общая.
+- `Water`, `waterMass`, `Drift`, `Dust`: под водой пять слоёв направленного света, 24 шага конуса прожектора, глубинное затухание и взвесь. Это художественная интеграция, не многократное рассеяние.
+- `iceField`, `Surface`: прожилки, трещины, снежная поверхность и подводная окраска. Только `thinIce` (`0x0684d3ef`) в `buildSet` получает фоновый буфер `behindIce` и сдвиг выборки. Группировка автоматическая; один слой, условная толщина. Не использовать этот цвет в `stage` для просвета. Тень от такой геометрии остаётся непрозрачной.
+- `material`, `direct`, `fresnel`, `Surface`: код `0xKKRRGGBB`, 00 краска, 01 металл, 02 резина, 03 имитация стекла, 04/05 свечение, 06 лёд, 07 порода, 08 контактная краска (`edgePaint`). `wear` и `wetness` от 0 до 1. Износ задаётся материалом, мокрый слой привязан к высоте воды, а не истории погружения. Повреждения процедурные. GGX и Fresnel уже были у CE_001; коррелированная видимость Smith не дала очевидного самостоятельного выигрыша в крупном плане. Стекло не заменяет исходный профиль `ice` для специализированных иллюминаторов.
 
-Run `ice` with `--png 24` and inspect the plate, rim, bolts, hose and glass together. Change one material kind or roughness range at a time; the same frame and lighting are used by `abyss_baseline` and `ice`.
+## Контроль и совместимость
 
-### Volumetric beam and suspended matter
+`python render.py control` строит тот же стенд старым путём `ice`. Это проверка рендеринга, не реконструкция водной среды в CE_001. Для короткой пробы: `python render.py coast --start 58 --count 3 --samples 4 --png 58 --out detail.mp4`. Номера PNG абсолютные. `--info` только собирает и перечисляет планы.
 
-Set `params.lamp` and `params.aim` in `lighting`, then keep `ABYSS_SAMPLES=24`. The ICE `Water` pass adds 24 deterministic steps and `Dust` applies source-depth blocking. It is a local approximation, not physical water transport.
-
-## Limits
-
-The catalog does not claim a general renderer or a general material editor. There is no true GI, RT, path tracing, physical refraction, CFD, rigid-body solver, universal cable simulation, universal animation system or production audio path. The current example is 8 seconds at 24 FPS and the donor tests are short regression probes. Owner review remains required before CE_001 is accepted or copied to `releases` or a film Foundation.
+Старые профили: `preview`, `polar` (44/128 байт), `abyss`, `abyss_baseline` (44/304), `ice` (56/304). `control` и `coast` используют `profiles/ice/engine/api.hpp`, 56/304, `renderIce001`. Совпадение размеров не делает шейдеры разных профилей взаимозаменяемыми. `example/` оставлен для `ice` и `abyss_baseline`. Подробности исходной линии: `CE_001_CAPABILITIES.md`, `CE_001_README.md`. Диагностические `--pass` только для `preview`.

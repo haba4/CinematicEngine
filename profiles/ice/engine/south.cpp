@@ -75,6 +75,11 @@ struct Renderer{
     }world,air,exposure;
     int samples=clamp(atoi(getenv("ABYSS_SAMPLES")?getenv("ABYSS_SAMPLES"):"1"),1,256);
     static constexpr UINT mapSize=2048;
+#ifdef CE_COAST
+    Ptr<ID3D11DepthStencilView> roofDepth;
+    Ptr<ID3D11ShaderResourceView> roofMap;
+    Ptr<ID3D11VertexShader> roofCast;
+#endif
     Ptr<ID3D11DepthStencilView> sundial;
     Ptr<ID3D11ShaderResourceView> silhouettes,grain;
     Ptr<ID3D11SamplerState> linear,compare;
@@ -83,6 +88,7 @@ struct Renderer{
     Ptr<ID3D11PixelShader> atmosphere,particles,integrate,grade;
     Ptr<ID3D11Buffer> fixedMesh;
     UINT fixedCount=0;
+    UINT thinCount=0;
     void viewport(UINT width,UINT height){
         D3D11_VIEWPORT bounds{0,0,float(width),float(height),0,1};dx->RSSetViewports(1,&bounds);
     }
@@ -106,6 +112,13 @@ struct Renderer{
         CHECK(gpu->CreateDepthStencilView(atlas.Get(),&targetDesc,&sundial));
         D3D11_SHADER_RESOURCE_VIEW_DESC view{};view.Format=DXGI_FORMAT_R32_FLOAT;view.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;
         view.Texture2D.MipLevels=1;CHECK(gpu->CreateShaderResourceView(atlas.Get(),&view,&silhouettes));
+#ifdef CE_COAST
+        Ptr<ID3D11Texture2D> roof;
+        CHECK(gpu->CreateTexture2D(&shape,nullptr,&roof));
+        CHECK(gpu->CreateDepthStencilView(roof.Get(),&targetDesc,&roofDepth));
+        CHECK(gpu->CreateShaderResourceView(roof.Get(),&view,&roofMap));
+        vertex("RoofCast",roofCast);
+#endif
         shape.Width=shape.Height=1024;shape.MipLevels=0;shape.Format=DXGI_FORMAT_R8_UNORM;
         shape.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;shape.MiscFlags=D3D11_RESOURCE_MISC_GENERATE_MIPS;
         Ptr<ID3D11Texture2D> noise;CHECK(gpu->CreateTexture2D(&shape,nullptr,&noise));
@@ -132,17 +145,24 @@ struct Renderer{
     void prepare(Sample callback){
         FramePacket contents;contents.build(-1,callback);
         fixedCount=UINT(contents.data.size());
+#ifdef CE_COAST
+        auto split=std::stable_partition(contents.data.begin(),contents.data.end(),
+            [](const Triangle& face){return face.color!=0x0684d3ef;});
+        thinCount=UINT(contents.data.end()-split);
+        fprintf(stderr,"CE_002 / coast | %u thin ice triangles\n",thinCount);
+#endif
+        if(!fixedCount)return;
         D3D11_BUFFER_DESC desc{};desc.ByteWidth=UINT(fixedCount*sizeof(Triangle));
         desc.BindFlags=D3D11_BIND_VERTEX_BUFFER;desc.Usage=D3D11_USAGE_IMMUTABLE;
         D3D11_SUBRESOURCE_DATA data{contents.data.data(),0,0};CHECK(gpu->CreateBuffer(&desc,&data,&fixedMesh));
         fprintf(stderr,"ICE 1 / ice.hlsl | %u resident triangles | %d samples\n",fixedCount,samples);
     }
-    void drawMeshes(UINT moving){
+    void drawMeshes(UINT moving,UINT exclude=0){
         UINT stride=sizeof(Triangle),offset=0;
         dx->IASetVertexBuffers(0,1,mesh.GetAddressOf(),&stride,&offset);
         dx->DrawInstanced(3,moving,0,0);
         dx->IASetVertexBuffers(0,1,fixedMesh.GetAddressOf(),&stride,&offset);
-        dx->DrawInstanced(3,fixedCount,0,0);
+        dx->DrawInstanced(3,fixedCount-exclude,0,0);
     }
     void vertex(const char* name,Ptr<ID3D11VertexShader>& program){
         auto blob=code(name,"vs_5_0");CHECK(gpu->CreateVertexShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,&program));
@@ -205,14 +225,39 @@ struct Renderer{
         dx->ClearDepthStencilView(sundial.Get(),D3D11_CLEAR_DEPTH,0,0);
         dx->VSSetShader(shadow.Get(),nullptr,0);dx->PSSetShader(nullptr,nullptr,0);
         drawMeshes(UINT(packet.data.size()));
+#ifdef CE_COAST
+        dx->OMSetRenderTargets(0,nullptr,roofDepth.Get());
+        dx->ClearDepthStencilView(roofDepth.Get(),D3D11_CLEAR_DEPTH,0,0);
+        dx->VSSetShader(roofCast.Get(),nullptr,0);
+        drawMeshes(UINT(packet.data.size()));
+#endif
         viewport(W,H);dx->OMSetRenderTargets(1,world.out.GetAddressOf(),depth.Get());
+#ifdef CE_COAST
+        dx->PSSetShaderResources(3,1,roofMap.GetAddressOf());
+#endif
         dx->PSSetShaderResources(1,1,silhouettes.GetAddressOf());dx->ClearDepthStencilView(depth.Get(),D3D11_CLEAR_DEPTH,0,0);
         dx->VSSetShader(project.Get(),nullptr,0);dx->PSSetShader(shade.Get(),nullptr,0);
-        drawMeshes(UINT(packet.data.size()));
+        drawMeshes(UINT(packet.data.size()),thinCount);
         dx->IASetInputLayout(nullptr);
         dx->VSSetShader(screen.Get(),nullptr,0);dx->PSSetShader(sky.Get(),nullptr,0);dx->Draw(3,0);
         ID3D11ShaderResourceView* clear=nullptr;
+#ifdef CE_COAST
+        if(thinCount){
+            dx->OMSetRenderTargets(0,nullptr,nullptr);
+            dx->CopyResource(air.tex.Get(),world.tex.Get());
+            dx->OMSetRenderTargets(1,world.out.GetAddressOf(),depth.Get());
+            dx->PSSetShaderResources(4,1,air.in.GetAddressOf());
+            dx->IASetInputLayout(layout.Get());
+            dx->VSSetShader(project.Get(),nullptr,0);dx->PSSetShader(shade.Get(),nullptr,0);
+            dx->DrawInstanced(3,thinCount,0,fixedCount-thinCount);
+            dx->IASetInputLayout(nullptr);
+            dx->PSSetShaderResources(4,1,&clear);
+        }
+#endif
         full(air.out.Get(),atmosphere.Get(),world.in.Get());
+#ifdef CE_COAST
+        dx->PSSetShaderResources(3,1,&clear);
+#endif
         dx->PSSetShaderResources(1,1,&clear);
         dx->OMSetBlendState(alpha.Get(),nullptr,0xffffffff);dx->PSSetShaderResources(2,1,world.in.GetAddressOf());
         dx->VSSetShader(plankton.Get(),nullptr,0);dx->PSSetShader(particles.Get(),nullptr,0);dx->DrawInstanced(6,52000,0,0);
